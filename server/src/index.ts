@@ -14,7 +14,14 @@ import { createTyping } from './typing.js'
 import { createSearchRouter } from './search.js'
 import type { ClientToServerEvents, ServerToClientEvents } from '../../shared/chat.js'
 
-const port = 4100
+const onRender = process.env.RENDER === 'true'
+const host = onRender ? '0.0.0.0' : '127.0.0.1'
+const port = Number(process.env.PORT ?? (onRender ? 10000 : 4100))
+
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error('PORT must be an integer between 1 and 65535.')
+}
+
 const server = createServer(app)
 const allowedOrigins = new Set(
   process.env.APP_ORIGINS?.split(',').map((origin) => origin.trim()) ??
@@ -139,7 +146,9 @@ async function start() {
     process.exitCode = 1
   })
 
-  server.listen(port, '127.0.0.1', () => console.log('Authenticated chat ready at http://127.0.0.1:4100'))
+  server.listen(port, host, () => {
+    console.log(`Ascylla Chat API listening on ${host}:${port}`)
+  })
 }
 
 start().catch((error: unknown) => {
