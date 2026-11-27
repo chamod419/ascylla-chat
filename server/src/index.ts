@@ -15,22 +15,35 @@ import { createSearchRouter } from './search.js'
 import type { ClientToServerEvents, ServerToClientEvents } from '../../shared/chat.js'
 
 const onRender = process.env.RENDER === 'true'
-const host = onRender ? '0.0.0.0' : '127.0.0.1'
+const production = onRender || process.env.NODE_ENV === 'production'
+const host = production ? '0.0.0.0' : '127.0.0.1'
 const port = Number(process.env.PORT ?? (onRender ? 10000 : 4100))
+
+const configuredOrigins = process.env.APP_ORIGINS
+  ?.split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean)
+
+const allowedOrigins = new Set(configuredOrigins ?? (production
+  ? []
+  : ['http://localhost:5173', 'http://127.0.0.1:5173']))
 
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error('PORT must be an integer between 1 and 65535.')
 }
 
+if (production && !allowedOrigins.size) {
+  throw new Error('APP_ORIGINS is required in production.')
+}
+
+if (onRender) app.set('trust proxy', 1)
+
 const server = createServer(app)
-const allowedOrigins = new Set(
-  process.env.APP_ORIGINS?.split(',').map((origin) => origin.trim()) ??
-    ['http://localhost:5173', 'http://127.0.0.1:5173']
-)
 
 const io = new Server<ClientToServerEvents, ServerToClientEvents, {}, { session: ChatSession }>(server, {
   path: '/api/realtime/socket.io',
   maxHttpBufferSize: 16_384,
+  transports: production ? ['websocket'] : ['polling', 'websocket'],
   allowRequest(req, done) {
     const origin = req.headers.origin
     done(null, origin === undefined || allowedOrigins.has(origin))
@@ -48,6 +61,7 @@ async function start() {
   app.use('/api/auth', auth.router)
   app.use('/api/account/email', createAccountEmailRouter(db, auth.lookup))
   app.use('/api/search', await createSearchRouter(db, auth.lookup))
+
   app.use('/api/unread', createUnreadRouter(db, auth.lookup, (userId, roomKey) => {
     io.to('user:' + userId).emit('read:updated', roomKey)
   }))
@@ -80,8 +94,18 @@ async function start() {
 
   io.use(async (socket, next) => {
     try {
-      const session = await auth.lookup((socket.request as Request).cookies)
+      const ticket: unknown = socket.handshake.auth?.ticket
+
+      if (socket.handshake.auth?.ticketUnavailable === true) {
+        return next(new Error('TICKET_UNAVAILABLE'))
+      }
+
+      const session = production || ticket !== undefined
+        ? await auth.consumeSocketTicket(ticket)
+        : await auth.lookup((socket.request as Request).cookies)
+
       if (!session) return next(new Error('SIGN_IN_REQUIRED'))
+
       socket.data.session = session
       next()
     } catch {
@@ -97,7 +121,7 @@ async function start() {
     try {
       await socket.join('session:' + key)
 
-      if (!(await auth.lookup((socket.request as Request).cookies)) || !socket.connected) {
+      if (!(await auth.lookupSessionKey(key)) || !socket.connected) {
         socket.disconnect(true)
         return
       }
@@ -109,7 +133,7 @@ async function start() {
         if (typeof reply !== 'function') return
 
         try {
-          if (!(await auth.lookup((socket.request as Request).cookies)) || !socket.connected) {
+          if (!(await auth.lookupSessionKey(key)) || !socket.connected) {
             reply({ ok: false, error: 'Please sign in again.', retryable: false })
             socket.disconnect(true)
             return

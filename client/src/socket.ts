@@ -14,10 +14,12 @@ async function requestTicket(reply: TicketReply) {
       body: '{}',
       signal: AbortSignal.timeout(8000),
     })
+
     if (response.status === 401) {
       reply({})
       return
     }
+
     if (!response.ok) {
       reply({ ticketUnavailable: true })
       return
