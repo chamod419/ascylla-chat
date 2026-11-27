@@ -1,0 +1,11 @@
+.chat-thread .typing-status {
+  flex: none;
+  min-height: 1.6rem;
+  margin: 0;
+  padding: 0.2rem clamp(0.8rem, 3vw, 2rem);
+  background: var(--surface, #fff);
+  color: var(--muted, #526172);
+  font-size: 0.8rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
